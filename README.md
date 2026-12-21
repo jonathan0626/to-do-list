@@ -1,85 +1,67 @@
-# To-Do List
+# To-do list
 
-## Introduction
+A single-user task list built with Flask, SQLite and vanilla JavaScript. Plan by due date or priority, check off tasks and reopen them without losing your place.
 
-**To-Do List** is a simple and responsive web application that helps you manage your tasks efficiently. You can add new tasks, edit or delete existing ones, mark tasks as completed, and sort tasks by date or priority. The application is built using HTML, CSS, JavaScript, and Flask.
+<picture>
+  <source media="(max-width: 640px)" srcset="./docs/mobile.webp">
+  <img src="./docs/desktop.webp" width="100%" alt="Five sample tasks sorted by due date, with two completed and three still open">
+</picture>
 
-<img width="644" height="349" alt="image" src="https://github.com/user-attachments/assets/b82de4bf-21c1-4058-82c5-726185a6cd57" />
+[Phone preview](docs/mobile.webp) · [Desktop preview](docs/desktop.webp) · [Run locally](#run-locally) · [Tests](#tests)
 
+## Run locally
 
-## Features
+Use Python 3.10 or newer.
 
-- **Add Tasks**: Add new tasks with a due date and priority.
-- **Edit Tasks**: Edit existing tasks to update their details.
-- **Delete Tasks**: Remove tasks that are no longer needed.
-- **Mark as Completed**: Mark tasks as completed to move them to the completed section.
-- **Sort Tasks**: Sort tasks by date or priority.
-- **Responsive Design**: The application is responsive and works well on all devices.
+```sh
+git clone https://github.com/jonathan0626/to-do-list.git
+cd to-do-list
+python -m venv .venv
+```
 
-## Setup
+Activate the environment with `source .venv/bin/activate` on macOS or Linux, or `.\.venv\Scripts\Activate.ps1` in PowerShell.
 
-To set up the project locally, follow these steps:
+```sh
+python -m pip install -r requirements.txt
+python app.py
+```
 
-1. **Clone the Repository**:
-   ```bash
-   git clone https://github.com/JonathanPeng0626/To-Do-List.git
-   cd To-Do-List
-   ```
+Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty list in `instance/tasks.sqlite3`. Stop the server before copying this file for a backup. The app has no sign-in or account separation, so keep it on localhost.
 
-2. **Create and Activate a Virtual Environment**:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate   # On Windows use `venv\Scripts\activate`
-   ```
+## Working with tasks
 
-3. **Install Dependencies**:
-    ```bash
-    pip install -r requirements.txt
-    ```
+- **Plan** by typing a task, setting its date and choosing a priority. Dates follow your local calendar.
+- **Review** open or completed tasks. The progress bar always counts the full list.
+- **Edit** a task in place. Press **Esc** to discard changes or cancel a deletion. A failed save leaves your draft available to retry.
 
-4. **Run the Application**:
-   ```bash
-   python app.py
-   ```
+## API
 
-5. **Open the Application**:
-Open your browser and go to http://127.0.0.1:5000 to see the application in action.
+[Flask](app.py) validates input and returns JSON. Each write and its updated list share one SQLite transaction. The [client](static/app.js) sends an explicit completion state so repeating an update cannot flip a task back.
 
-## Usage
+| Request | Result |
+| --- | --- |
+| `GET /tasks` | Full list in `tasks` |
+| `GET /tasks/<id>` | One record in `task` |
+| `POST /tasks` | Create a record and return the list with HTTP 201 |
+| `PUT /tasks/<id>` | Update the supplied fields and return the list |
+| `DELETE /tasks/<id>` | Remove the record and return the list |
 
-### Adding a Task
+Send JSON with `text` (1–200 characters), `date` (`YYYY-MM-DD`) and `priority` (`low`, `medium` or `high`). The optional boolean `completed` defaults to `false`.
 
-- Enter the task description in the input field.
-- Select a due date for the task.
-- Choose a priority (Low, Medium, High).
-- Click the "Add" button to add the task to the pending tasks list.
+## Tests
 
-### Editing a Task
-- Click the "Edit" button next to the task you want to edit.
-- Update the task details in the modal that appears.
-- Click the "Save changes" button to update the task.
+Run the API tests in the active Python environment.
 
-### Deleting a Task
-- Click the "Delete" button next to the task you want to remove.
+```sh
+python -m unittest discover -s tests -v
+```
 
-### Marking a Task as Completed
-- Click the "Complete" button next to the task you want to mark as completed.
-- The task will move to the completed tasks list.
+The browser tests also require Node.js 20 or newer. They start a temporary server and database for each viewport at 320, 390 and 1440 pixels.
 
-### Sorting Tasks
-- Use the "Sort by" dropdown menu to sort tasks by date or priority.
+```sh
+npm ci
+npx playwright install --only-shell chromium
+npm run test:ui
+```
 
-## Contributing
-If you want to contribute to this project, please follow these steps:
-
-- Fork the repository.
-- Create a new branch (git checkout -b feature/your-feature-name).
-- Commit your changes (git commit -m 'Add some feature').
-- Push to the branch (git push origin feature/your-feature-name).
-- Open a pull request.
-
-## License
-This project is licensed under the MIT License. See the LICENSE file for details.
-
-## Contact
-If you have any questions or feedback, please feel free to reach out to me. Your input is greatly appreciated.
+[MIT License](LICENSE)

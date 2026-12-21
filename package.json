@@ -1,0 +1,11 @@
+{
+  "name": "to-do-list",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:ui",
+    "test:ui": "node tests/ui.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.62.1"
+  }
+}
