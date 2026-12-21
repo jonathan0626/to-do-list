@@ -32,7 +32,7 @@ Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty lis
 
 - **Plan** by typing a task, setting its date and choosing a priority. Dates follow your local calendar.
 - **Review** open or completed tasks. The progress bar always counts the full list.
-- **Edit** a task in place. Press **Esc** to discard changes or cancel a deletion. A failed save leaves your draft available to retry.
+- **Edit** a task in place. If another tab changes the task, your draft stays open so you can copy it. Cancel or press **Esc** to see the latest version before trying again.
 
 ## API
 
@@ -47,6 +47,8 @@ Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty lis
 | `DELETE /tasks/<id>` | Remove the record and return the list |
 
 Send JSON with `text` (1–200 characters), `date` (`YYYY-MM-DD`) and `priority` (`low`, `medium` or `high`). The optional boolean `completed` defaults to `false`.
+
+Each task includes a read-only `etag`. The web app sends it in `If-Match` on updates and deletions. API clients can reuse the quoted `ETag` header from `GET /tasks/<id>` directly. A stale tag returns HTTP 412 without changing the task. Omitting the header keeps unconditional writes available.
 
 ## Tests
 

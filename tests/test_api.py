@@ -36,7 +36,9 @@ class TaskTests(unittest.TestCase):
         self.assertIs(first["completed"], False)
         self.assertEqual(self.client.get("/tasks/1").get_json(), {"task": first})
         changed = self.client.put("/tasks/2", json={"date": "2028-03-01", "completed": True})
-        second.update(date="2028-03-01", completed=True)
+        updated = changed.get_json()["tasks"][1]
+        self.assertNotEqual(updated["etag"], second["etag"])
+        second.update(date="2028-03-01", completed=True, etag=updated["etag"])
         self.assertEqual(changed.get_json(), {"tasks": [first, second]})
         self.assertEqual(self.client.delete("/tasks/1").get_json(), {"tasks": [second]})
 
@@ -54,11 +56,41 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             task = response.get_json()["tasks"][0]
             self.assertIs(task["completed"], flag)
+            self.assertTrue(task.pop("etag"))
             self.assertEqual(task, dict(TASK, id=1, completed=flag))
         self.client.put("/tasks/1", json={"completed": True})
         renamed = self.client.put("/tasks/1", json={"text": "  Check plans "})
-        self.assertEqual(renamed.get_json()["tasks"][0],
-                         dict(TASK, id=1, text="Check plans", completed=True))
+        task = renamed.get_json()["tasks"][0]
+        self.assertTrue(task.pop("etag"))
+        self.assertEqual(task, dict(TASK, id=1, text="Check plans", completed=True))
+
+    def test_conditions_are_scoped_to_one_task(self):
+        snapshot = self.seed()
+        etag = self.client.get("/tasks/1").headers["ETag"]
+        self.assertEqual(etag, '"' + snapshot["etag"] + '"')
+        self.seed(text="Independent")
+        headers = {"If-Match": etag}
+        changed = self.client.put("/tasks/1", headers=headers, json={"priority": "high"})
+        self.assertEqual(changed.status_code, 200)
+        self.check_error(self.client.put("/tasks/1", headers=headers, json={"completed": True}), 412)
+        self.check_error(self.client.delete("/tasks/1", headers=headers), 412)
+        self.assertEqual(self.client.get("/tasks").get_json(), changed.get_json())
+        fresh = self.client.get("/tasks/1").headers["ETag"]
+        self.check_error(self.client.delete("/tasks/1", headers={"If-Match": "W/" + fresh}), 412)
+        self.assertEqual(self.client.delete("/tasks/1", headers={"If-Match": fresh}).status_code, 200)
+
+    def test_only_one_writer_can_replace_the_same_snapshot(self):
+        self.seed()
+        headers = {"If-Match": self.client.get("/tasks/1").headers["ETag"]}
+
+        def update(text):
+            return self.app.test_client().put("/tasks/1", headers=headers, json={"text": text})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(update, ["First", "Second"]))
+        self.assertCountEqual([r.status_code for r in results], [200, 412])
+        winner = next(r for r in results if r.status_code == 200)
+        self.assertEqual(self.client.get("/tasks").get_json(), winner.get_json())
 
     def test_invalid_changes_leave_the_saved_task_intact(self):
         task = self.seed(text="x" * 200)
