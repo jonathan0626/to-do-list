@@ -1,62 +1,100 @@
-<!DOCTYPE html>
+{% macro fields(edit=false) -%}
+  <label class="title-field">
+    <span class="visually-hidden">Task</span>
+    <input type="text" name="text" data-title placeholder="What needs doing?" required maxlength="200" autocomplete="off" {% if edit %}autofocus{% endif %}>
+  </label>
+  <label class="date-field">
+    <span>Due date</span>
+    <input type="date" name="date" min="0001-01-01" max="9999-12-31" required>
+  </label>
+  <label class="priority-field">
+    <span>Priority</span>
+    <select name="priority">
+      <option value="low">Low</option>
+      <option value="medium">Medium</option>
+      <option value="high">High</option>
+    </select>
+  </label>
+{%- endmacro %}
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <title>To-Do List Application</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>To-do list</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script defer src="{{ url_for('static', filename='app.js') }}"></script>
 </head>
 <body>
-    <div class="container">
-        <h1>To-Do List</h1>
-        <form id="task-form">
-            <input type="text" id="task-input" placeholder="Add a new task" required>
-            <input type="date" id="task-date" required>
-            <select id="task-priority">
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-            </select>
-            <button type="submit">Add</button>
-        </form>
-        <div class="task-section">
-            <h2>Pending Tasks</h2>
-            <label for="sort-tasks">Sort by:</label>
-            <select id="sort-tasks">
-                <option value="date">Date</option>
-                <option value="priority">Priority</option>
-            </select>
-            <ul id="pending-tasks"></ul>
-        </div>        
-            <div class="task-section">
-                <h2>Completed Tasks</h2>
-                <ul id="completed-tasks"></ul>
-            </div>
-        </div>
+<main>
+  <header>
+    <div>
+      <div class="dateline"><time id="today"></time></div>
+      <h1>To-do list<span>.</span></h1>
     </div>
-
-    <!-- Modal for editing tasks -->
-    <div id="editModal" class="modal">
-        <div class="modal-content">
-            <span class="close">&times;</span>
-            <h2>Edit Task</h2>
-            <form id="edit-form">
-                <input type="text" id="edit-task-input" required>
-                <input type="date" id="edit-task-date" required>
-                <select id="edit-task-priority">
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                </select>
-                <button type="submit">Save changes</button>
-            </form>
-        </div>
+    <div class="tally" aria-live="polite">
+      <span id="summary"></span>
+      <progress value="0" max="1" aria-label="Completed tasks"></progress>
     </div>
-
-    <footer>
-        <p>Copyright © 2024 Jonathan Peng</p>
-    </footer>
-
-    <script src="{{ url_for('static', filename='app.js') }}"></script>
+  </header>
+  <form id="task-form" class="entry">
+    {{ fields() }}
+    <button class="primary" type="submit"><span aria-hidden="true">+</span> Add task</button>
+  </form>
+  <div class="toolbar">
+    <div class="filters" role="group" aria-label="Show tasks">
+      <button data-filter="all" aria-pressed="true">All <span></span></button>
+      <button data-filter="open" aria-pressed="false">Open <span></span></button>
+      <button data-filter="completed" aria-pressed="false">Completed <span></span></button>
+    </div>
+    <label class="sort">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m-4-4 4 4 4-4m2-11h8m-8 5h6m-6 5h4"/></svg>
+      <span class="visually-hidden">Sort by</span>
+      <select id="sort-tasks">
+        <option value="date">Due date</option>
+        <option value="priority">Priority</option>
+      </select>
+    </label>
+  </div>
+  <p class="error" role="alert" hidden></p>
+  <button id="refresh" hidden>Reload list</button>
+  <ul id="tasks"></ul>
+  <div id="empty"><p>Loading tasks…</p></div>
+  <noscript>Enable JavaScript to manage your tasks.</noscript>
+</main>
+<template id="row">
+  <li>
+    <button data-action="toggle"><span class="check"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span></button>
+    <span class="task-text"></span>
+    <span class="priority"><i aria-hidden="true"></i></span>
+    <time></time>
+    <div class="tools">
+      <button data-action="edit" title="Edit task"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1 1-5ZM14 6l4 4"/></svg></button>
+      <button data-action="delete" title="Delete task"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18m-15 0 1 15h10l1-15m-9 0V3h6v3m-5 4v7m4-7v7"/></svg></button>
+    </div>
+  </li>
+</template>
+<dialog id="editor" aria-labelledby="edit-title">
+  <form>
+    <h2 id="edit-title">Edit task</h2>
+    {{ fields(true) }}
+    <p role="alert" class="error" hidden></p>
+    <div class="actions">
+      <button type="button">Cancel</button>
+      <button type="submit" class="primary">Save changes</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="deletion" aria-labelledby="delete-title">
+  <form>
+    <h2 id="delete-title">Delete task?</h2>
+    <p id="delete-text"></p>
+    <p role="alert" class="error" hidden></p>
+    <div class="actions">
+      <button type="button" autofocus>Cancel</button>
+      <button type="submit" class="primary">Delete</button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

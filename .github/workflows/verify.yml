@@ -1,0 +1,30 @@
+name: Task list checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: SQLite, API and browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the Flask environment
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install -r requirements.txt
+      - name: Test the API and SQLite persistence
+        run: .venv/bin/python -m unittest discover -s tests -v
+      - name: Install Chromium for isolated tests
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --only-shell --with-deps chromium
+      - name: Test the phone and desktop layouts
+        env:
+          PYTHON: .venv/bin/python
+        run: npm run test:ui
