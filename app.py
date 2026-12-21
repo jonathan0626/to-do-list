@@ -5,8 +5,9 @@ from datetime import date
 from pathlib import Path
 import sqlite3
 
-from flask import Flask, abort, jsonify, render_template, request
+from flask import Flask, abort, current_app, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
+from werkzeug.http import generate_etag
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -63,7 +64,10 @@ def read_fields(*, creating=False):
 
 
 def serialize(row):
-    return {**row, "completed": bool(row["completed"])}
+    task = {**row, "completed": bool(row["completed"])}
+    # Derive a stable tag from the task alone, independent of other tasks and restarts.
+    task["etag"] = generate_etag(current_app.json.dumps(task, sort_keys=True).encode())
+    return task
 
 
 def task_list(db):
@@ -123,13 +127,24 @@ def create_app(config=None):
         if not 1 <= task_id <= 2**63 - 1:
             abort(404)
         with transaction(path) as db:
-            if request.method in ("GET", "HEAD"):
+            reading = request.method in ("GET", "HEAD")
+            conditional = "If-Match" in request.headers
+            if not reading and conditional:
+                # Reserve the writer before checking so another tab cannot slip in a write.
+                db.execute("BEGIN IMMEDIATE")
+            if reading or conditional:
                 row = db.execute(
                     "SELECT id, text, date, priority, completed FROM tasks WHERE id = ?", (task_id,)
                 ).fetchone()
                 if row is None:
                     abort(404)
-                return jsonify(task=serialize(row))
+                task = serialize(row)
+                if reading:
+                    response = jsonify(task=task)
+                    response.set_etag(task["etag"])
+                    return response
+                if not request.if_match.contains(task["etag"]):
+                    abort(412, "This task changed elsewhere. Reload before trying again.")
 
             if request.method == "PUT":
                 # Only absent fields are NULL. An explicit false sets completed to zero.

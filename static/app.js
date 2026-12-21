@@ -82,7 +82,7 @@ function render() {
 }
 
 // Serialize mutations because each response contains a full snapshot.
-async function request(method, path, body, dialog) {
+async function request(method, path, { body, dialog, etag } = {}) {
   if (busy) return false;
   busy = true;
   const error = dialog ? dialog.querySelector(".error") : document.querySelector("main .error");
@@ -95,10 +95,17 @@ async function request(method, path, body, dialog) {
   try {
     const response = await fetch(path, {
       method, signal: controller.signal,
-      headers: body ? { "Content-Type": "application/json" } : {},
+      headers: {
+        ...(body && { "Content-Type": "application/json" }),
+        ...(etag && { "If-Match": '"' + etag + '"' }),
+      },
       body: JSON.stringify(body),
     });
     const data = await response.json();
+    if (dialog && (response.status === 412 || response.status === 404)) {
+      dialog.addEventListener("close", load, { once: true });
+      throw new Error("This task changed or was deleted elsewhere. Cancel to load the latest list.");
+    }
     if (!response.ok || !Array.isArray(data.tasks)) {
       throw new Error(data.error || "The list could not be updated.");
     }
@@ -134,7 +141,7 @@ addForm.elements.date.value = dayKey(new Date());
 addForm.onsubmit = async event => {
   event.preventDefault();
   const fields = Object.fromEntries(new FormData(addForm));
-  if (!await request("POST", "/tasks", fields)) return;
+  if (!await request("POST", "/tasks", { body: fields })) return;
   // Keep anything the user has typed while a slow request was in flight.
   if (addForm.elements.text.value === fields.text) addForm.elements.text.value = "";
   if (filter === "completed") filter = "open";
@@ -155,7 +162,10 @@ list.onclick = async event => {
   if (!task) return;
   const action = button.dataset.action;
   if (action === "toggle") {
-    if (await request("PUT", "/tasks/" + task.id, { completed: !task.completed })) resume(task.id, action);
+    const body = { completed: !task.completed };
+    if (await request("PUT", "/tasks/" + task.id, { body, etag: task.etag })) {
+      resume(task.id, action);
+    }
     return;
   }
   const dialog = action === "edit" ? editor : deletion;
@@ -166,6 +176,7 @@ list.onclick = async event => {
     byId("delete-text").textContent = task.text;
   }
   dialog.dataset.id = task.id;
+  dialog.dataset.etag = task.etag;
   dialog.querySelector(".error").hidden = true;
   dialog.showModal();
 };
@@ -179,7 +190,8 @@ for (const dialog of [editor, deletion]) {
     event.preventDefault();
     const id = dialog.dataset.id;
     const body = editing ? Object.fromEntries(new FormData(form)) : undefined;
-    if (await request(editing ? "PUT" : "DELETE", "/tasks/" + id, body, dialog)) {
+    const options = { body, dialog, etag: dialog.dataset.etag };
+    if (await request(editing ? "PUT" : "DELETE", "/tasks/" + id, options)) {
       dialog.close();
       resume(id, editing ? "edit" : "delete");
     }

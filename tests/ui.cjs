@@ -106,7 +106,9 @@ async function exercise(page, origin) {
   await filter("all");
   await order(1, 2);
   const saved = await request("GET", "/tasks", () => page.reload());
-  assert.deepEqual(saved.tasks[0], {
+  const { etag, ...savedTask } = saved.tasks[0];
+  assert.ok(etag);
+  assert.deepEqual(savedTask, {
     id: 1, text: "Read notes", date: "2028-02-28", priority: "medium", completed: true,
   });
   await order(1, 2);
@@ -142,6 +144,33 @@ async function exercise(page, origin) {
   assert.equal(await form.locator("[name=text]").inputValue(), "");
   assert.equal(await page.locator("main .error").isVisible(), false);
   assert.match(await row(3).textContent(), /Keep this draft/);
+
+  // A second tab changes the task while a modal holds an older snapshot.
+  const editElsewhere = async text => {
+    const response = await page.request.put(origin + "/tasks/1", { data: { text } });
+    assert.equal(response.status(), 200);
+  };
+  await action(1, "edit").click();
+  await editor.locator("[name=text]").fill("Unsubmitted draft");
+  await editElsewhere("Newer task");
+  await request("PUT", "/tasks/1", () => submit(editor).click(), 412);
+  await editor.locator(".error").waitFor();
+  assert.equal(await editor.locator("[name=text]").inputValue(), "Unsubmitted draft");
+  await checkFit(page);
+  await request("GET", "/tasks", () => page.keyboard.press("Escape"));
+  await row(1).getByText("Newer task", { exact: true }).waitFor();
+
+  await action(1, "delete").click();
+  await editElsewhere("Keep this task");
+  await request("DELETE", "/tasks/1", () => submit(deletion).click(), 412);
+  await deletion.locator(".error").waitFor();
+  await request("GET", "/tasks", () => deletion.getByRole("button", { name: "Cancel" }).click());
+  await row(1).getByText("Keep this task", { exact: true }).waitFor();
+
+  await editElsewhere("Updated reminder");
+  await request("PUT", "/tasks/1", () => action(1, "toggle").click(), 412);
+  await request("GET", "/tasks", () => page.locator("#refresh").click());
+  await row(1).getByText("Updated reminder", { exact: true }).waitFor();
 }
 
 async function scenario(browser, width, height) {
