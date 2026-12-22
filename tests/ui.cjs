@@ -171,6 +171,71 @@ async function exercise(page, origin) {
   await request("PUT", "/tasks/1", () => action(1, "toggle").click(), 412);
   await request("GET", "/tasks", () => page.locator("#refresh").click());
   await row(1).getByText("Updated reminder", { exact: true }).waitFor();
+
+  // SQLite commits successfully but the browser never receives the acknowledgement.
+  const task = "Confirm lab booking";
+  const retry = page.locator("#pending");
+  await fill(form, task, "2028-03-02", "medium");
+  let firstKey;
+  await page.route(origin + "/tasks", async route => {
+    firstKey = route.request().headers()["idempotency-key"];
+    const saved = await route.fetch();
+    assert.equal(saved.status(), 201);
+    await route.abort();
+  }, { times: 1 });
+  await submit(form).click();
+  await retry.waitFor();
+  assert.ok(firstKey);
+  assert.equal(await form.locator("[name=text]").inputValue(), task);
+  await checkFit(page);
+  const snapshot = await request("GET", "/tasks", () => page.reload());
+  await order(1, 3, 4);
+  await retry.waitFor();
+  assert.equal(await form.locator("[name=text]").inputValue(), task);
+  await form.locator("[name=text]").fill("Another draft");
+  assert.match(await submit(form).textContent(), /Add task/);
+  await form.locator("[name=text]").fill(task);
+  assert.match(await submit(form).textContent(), /Retry save/);
+  const [retryRequest, confirmed] = await Promise.all([
+    page.waitForRequest(r => r.method() === "POST" && r.url() === origin + "/tasks"),
+    request("POST", "/tasks", () => submit(form).click()),
+  ]);
+  assert.equal(retryRequest.headers()["idempotency-key"], firstKey);
+  assert.deepEqual(confirmed, snapshot);
+  await retry.waitFor({ state: "hidden" });
+  await order(1, 3, 4);
+
+  // A new, intentional save of identical details is still a separate task.
+  await fill(form, task, "2028-03-02", "medium");
+  await request("POST", "/tasks", () => submit(form).click(), 201);
+  await order(1, 3, 4, 5);
+  assert.equal(await page.getByText(task, { exact: true }).count(), 2);
+
+  // A request that never reaches the server can safely be dismissed.
+  await fill(form, "Pending draft", "2028-03-03", "low");
+  await page.route(origin + "/tasks", route => route.abort(), { times: 1 });
+  await submit(form).click();
+  await retry.waitFor();
+  await form.locator("[name=text]").fill("Keep the newer draft");
+  await page.locator("#dismiss").click();
+  assert.equal(await form.locator("[name=text]").inputValue(), "Keep the newer draft");
+  await retry.waitFor({ state: "hidden" });
+  await order(1, 3, 4, 5);
+
+  // In private browsing, even reading sessionStorage can throw.
+  await page.evaluate(() => Object.defineProperty(window, "sessionStorage", {
+    get() { throw new DOMException("Storage blocked", "SecurityError"); },
+  }));
+  await page.route(origin + "/tasks", async route => {
+    const saved = await route.fetch();
+    assert.equal(saved.status(), 201);
+    await route.abort();
+  }, { times: 1 });
+  await submit(form).click();
+  await retry.waitFor();
+  await request("POST", "/tasks", () => submit(form).click(), 200);
+  await retry.waitFor({ state: "hidden" });
+  await order(1, 3, 4, 5, 6);
 }
 
 async function scenario(browser, width, height) {

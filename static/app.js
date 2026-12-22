@@ -12,6 +12,56 @@ let filter = "all";
 let tasks = [];
 let busy = false;
 
+// Keep just one unconfirmed creation in this tab. Reloading the list, a timeout
+// or a lost response must not turn a retry into another insert.
+const pendingKey = "tasks:unconfirmed:v1";
+const retryWindow = 24 * 60 * 60 * 1000;
+let pending = null;
+
+function rememberCreation(value) {
+  pending = value;
+  try {
+    if (value) sessionStorage.setItem(pendingKey, JSON.stringify(value));
+    else sessionStorage.removeItem(pendingKey);
+  } catch { /* Private storage can be unavailable. Keep the in-memory retry. */ }
+}
+
+function restoreCreation() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(pendingKey));
+    if (!saved) return;
+    const age = Date.now() - saved.started;
+    const fields = saved.fields;
+    if (!(age >= 0 && age < retryWindow) || !/^[a-f0-9-]{36}$/.test(saved.key) ||
+        typeof fields?.text !== "string" || fields.text.length > 200 ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(fields.date) || !["low", "medium", "high"].includes(fields.priority)) {
+      return rememberCreation(null);
+    }
+    for (const name of ["text", "date", "priority"]) {
+      addForm.elements[name].value = saved.fields[name];
+    }
+    pending = saved;
+    showRetry();
+  } catch { rememberCreation(null); }
+}
+
+function sameDraft(fields) {
+  return addForm.elements.text.value.trim() === fields.text.trim() &&
+    addForm.elements.priority.value === fields.priority && addForm.elements.date.value === fields.date;
+}
+
+function showRetry() {
+  const retry = pending && sameDraft(pending.fields);
+  byId("pending").hidden = !pending;
+  byId("submit-label").textContent = retry ? "Retry save" : "Add task";
+  byId("submit-icon").hidden = !!retry;
+  if (pending) {
+    byId("pending").querySelector("p").textContent = retry
+      ? "Save unconfirmed. Retry safely without creating a duplicate."
+      : "The previous save is unconfirmed. Submitting these changes adds a new task.";
+  }
+}
+
 // Task dates are local calendar days. Parsing an ISO date as UTC can move the label back a day.
 function dayKey(date) {
   const pad = n => String(n).padStart(2, "0");
@@ -82,13 +132,13 @@ function render() {
 }
 
 // Serialize mutations because each response contains a full snapshot.
-async function request(method, path, { body, dialog, etag } = {}) {
+async function request(method, path, { body, dialog, etag, key } = {}) {
   if (busy) return false;
   busy = true;
   const error = dialog ? dialog.querySelector(".error") : document.querySelector("main .error");
   error.hidden = true;
   byId("refresh").hidden = true;
-  const buttons = document.querySelectorAll("form button, #tasks button");
+  const buttons = document.querySelectorAll("form button, #tasks button, #dismiss");
   buttons.forEach(button => { button.disabled = true; });
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -98,10 +148,12 @@ async function request(method, path, { body, dialog, etag } = {}) {
       headers: {
         ...(body && { "Content-Type": "application/json" }),
         ...(etag && { "If-Match": '"' + etag + '"' }),
+        ...(key && { "Idempotency-Key": key }),
       },
       body: JSON.stringify(body),
     });
     const data = await response.json();
+    if (key && [400, 409, 410].includes(response.status)) rememberCreation(null);
     if (dialog && (response.status === 412 || response.status === 404)) {
       dialog.addEventListener("close", load, { once: true });
       throw new Error("This task changed or was deleted elsewhere. Cancel to load the latest list.");
@@ -112,9 +164,9 @@ async function request(method, path, { body, dialog, etag } = {}) {
     tasks = data.tasks;
     return true;
   } catch (err) {
-    error.textContent = err.name === "AbortError" || err instanceof TypeError || err instanceof SyntaxError
-      ? "Connection interrupted. Reload the list before trying again." : err.message;
-    error.hidden = false;
+    const interrupted = err.name === "AbortError" || err instanceof TypeError || err instanceof SyntaxError;
+    error.textContent = interrupted ? "Connection interrupted. Reload the list before trying again." : err.message;
+    error.hidden = !!key && interrupted; // The create form has its own recovery instructions.
     byId("refresh").hidden = false;
     if (!tasks.length) byId("empty").hidden = true;
     return false;
@@ -138,12 +190,37 @@ for (const button of filters) {
 sort.onchange = render;
 byId("refresh").onclick = load;
 addForm.elements.date.value = dayKey(new Date());
+restoreCreation();
+addForm.addEventListener("input", () => {
+  if (!byId("pending").hidden) showRetry();
+});
+byId("dismiss").onclick = () => {
+  if (pending && sameDraft(pending.fields)) addForm.elements.text.value = "";
+  rememberCreation(null);
+  showRetry();
+  addForm.elements.text.focus();
+};
 addForm.onsubmit = async event => {
   event.preventDefault();
+  if (busy) return;
   const fields = Object.fromEntries(new FormData(addForm));
-  if (!await request("POST", "/tasks", { body: fields })) return;
+  if (!pending || !sameDraft(pending.fields)) {
+    rememberCreation({ key: crypto.randomUUID(), fields, started: Date.now() });
+  } else if (Date.now() - pending.started >= retryWindow) {
+    rememberCreation(null);
+    showRetry();
+    const error = document.querySelector("main .error");
+    error.textContent = "The retry window expired. Check the list before adding this task again.";
+    error.hidden = false;
+    byId("refresh").hidden = false;
+    return;
+  }
+  const saved = await request("POST", "/tasks", { body: pending.fields, key: pending.key });
+  if (saved) rememberCreation(null);
+  showRetry();
+  if (!saved) return;
   // Keep anything the user has typed while a slow request was in flight.
-  if (addForm.elements.text.value === fields.text) addForm.elements.text.value = "";
+  if (sameDraft(fields)) addForm.elements.text.value = "";
   if (filter === "completed") filter = "open";
   render();
   addForm.elements.text.focus();

@@ -49,7 +49,13 @@ form input[type=date] { font-family: inherit; -webkit-appearance: none; }
 .date-field input, .priority-field select { min-height: 28px; font-size: 15px; }
 .primary { padding: 0 18px; min-height: 48px; font-weight: 600; background: var(--accent); color: #fff; border-radius: 9px; }
 .primary:hover { background: #953619; }
-.primary span { font-size: 24px; font-weight: 400; }
+.primary span[aria-hidden] { font-size: 24px; font-weight: 400; }
+#pending {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 12px; padding: 10px 16px; border-radius: 10px;
+  color: #67401c; background: #f8ecd8; font-size: 14px;
+}
+#dismiss { flex: none; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .toolbar { margin-top: 32px; border-bottom: 1px solid #bfc2b9; }
 .filters { gap: 26px; }
 .filters button { position: relative; min-height: 56px; font-weight: 600; color: var(--secondary); }

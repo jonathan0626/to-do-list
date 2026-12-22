@@ -2,7 +2,9 @@
 
 from contextlib import closing, contextmanager
 from datetime import date
+from hashlib import sha256
 from pathlib import Path
+import re
 import sqlite3
 
 from flask import Flask, abort, current_app, jsonify, render_template, request
@@ -19,6 +21,14 @@ CREATE TABLE IF NOT EXISTS tasks (
 )
 """
 FIELDS = ("text", "date", "priority", "completed")
+RECEIPTS = """
+CREATE TABLE IF NOT EXISTS task_creations (
+    request_key TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
 
 
 @contextmanager
@@ -75,6 +85,40 @@ def task_list(db):
     return jsonify(tasks=[serialize(row) for row in rows])
 
 
+def create_task(db):
+    fields = read_fields(creating=True)
+    key = request.headers.get("Idempotency-Key")
+    if key is not None:
+        if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", key):
+            abort(400, "Invalid Idempotency-Key.")
+        # Reserve the writer before lookup. Concurrent retries must see the first
+        # transaction's receipt, even if the client never received its response.
+        fingerprint = sha256(current_app.json.dumps(fields, sort_keys=True).encode()).hexdigest()
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM task_creations WHERE created_at <= datetime('now', '-1 day')")
+        receipt = db.execute(
+            "SELECT fingerprint, task_id FROM task_creations WHERE request_key = ?", (key,)
+        ).fetchone()
+        if receipt:
+            if receipt["fingerprint"] != fingerprint:
+                abort(409, "This save already belongs to a different task.")
+            # Keep the receipt after deletion. A delayed retry must not resurrect a task.
+            if not db.execute("SELECT 1 FROM tasks WHERE id = ?", (receipt["task_id"],)).fetchone():
+                abort(410, "This task was saved and later deleted. Reload to check the list.")
+            return task_list(db), 200
+
+    cursor = db.execute(
+        "INSERT INTO tasks (text, date, priority, completed) "
+        "VALUES (:text, :date, :priority, :completed)", fields,
+    )
+    if key is not None:
+        db.execute(
+            "INSERT INTO task_creations (request_key, fingerprint, task_id) VALUES (?, ?, ?)",
+            (key, fingerprint, cursor.lastrowid),
+        )
+    return task_list(db), 201
+
+
 def create_app(config=None):
     app = Flask(__name__)
     app.config.from_mapping(DATABASE=Path(app.instance_path) / "tasks.sqlite3")
@@ -84,6 +128,8 @@ def create_app(config=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with transaction(path) as db:
         db.execute(SCHEMA)
+        db.execute(RECEIPTS)
+        db.execute("CREATE INDEX IF NOT EXISTS creation_expiry ON task_creations (created_at)")
 
     @app.errorhandler(HTTPException)
     def api_error(error):
@@ -114,12 +160,7 @@ def create_app(config=None):
     def collection():
         with transaction(path) as db:
             if request.method == "POST":
-                db.execute(
-                    "INSERT INTO tasks (text, date, priority, completed) "
-                    "VALUES (:text, :date, :priority, :completed)",
-                    read_fields(creating=True),
-                )
-                return task_list(db), 201
+                return create_task(db)
             return task_list(db)
 
     @app.route("/tasks/<int:task_id>", methods=["GET", "PUT", "DELETE"])
