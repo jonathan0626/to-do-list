@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -63,6 +64,52 @@ class TaskTests(unittest.TestCase):
         task = renamed.get_json()["tasks"][0]
         self.assertTrue(task.pop("etag"))
         self.assertEqual(task, dict(TASK, id=1, text="Check plans", completed=True))
+
+    def test_create_retry_after_restart_returns_current_state_without_overwriting(self):
+        headers = {"Idempotency-Key": "add-1"}
+        self.assertEqual(self.client.post("/tasks", json=TASK, headers=headers).status_code, 201)
+        self.client.put("/tasks/1", json={"text": "Already updated", "completed": True})
+        self.seed(text="Another task")
+        expected = self.client.get("/tasks").get_json()
+        client = create_app(self.config).test_client()
+        equivalent = {**TASK, "text": "  Review schedule  ", "completed": False}
+        retried = client.post("/tasks", json=equivalent, headers=headers)
+        self.assertEqual(retried.status_code, 200)
+        self.assertEqual(retried.get_json(), expected)
+        self.check_error(client.post("/tasks", json={**TASK, "priority": "high"}, headers=headers), 409)
+        client.delete("/tasks/1")
+        self.check_error(client.post("/tasks", json=TASK, headers=headers), 410)
+        self.assertEqual(client.get("/tasks").get_json()["tasks"], expected["tasks"][1:])
+
+    def test_concurrent_create_retries_and_intentional_duplicates(self):
+        def add(_):
+            return self.app.test_client().post("/tasks", json=TASK, headers={"Idempotency-Key": "add-2"})
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            responses = list(pool.map(add, range(8)))
+        self.assertCountEqual([r.status_code for r in responses], [201] + [200] * 7)
+        self.assertTrue(all(len(r.get_json()["tasks"]) == 1 for r in responses))
+        second = self.client.post("/tasks", json=TASK, headers={"Idempotency-Key": "add-3"})
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(len(second.get_json()["tasks"]), 2)
+        self.assertEqual(self.seed()["id"], 3)
+
+    def test_creation_keys_are_validated_and_old_receipts_expire(self):
+        for key in ("", "two words", "a" * 129):
+            self.check_error(self.client.post("/tasks", json=TASK, headers={"Idempotency-Key": key}))
+        headers = {"Idempotency-Key": "expiring"}
+        self.check_error(self.client.post("/tasks", json={"text": "incomplete"}, headers=headers))
+        self.assertEqual(self.client.post("/tasks", json=TASK, headers=headers).status_code, 201)
+        db = sqlite3.connect(self.config["DATABASE"])
+        try:
+            with db:
+                db.execute("UPDATE task_creations SET created_at = datetime('now', '-25 hours')")
+            result = self.client.post("/tasks", json=TASK, headers=headers)
+            self.assertEqual(result.status_code, 201)
+            self.assertEqual(len(result.get_json()["tasks"]), 2)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM task_creations").fetchone()[0], 1)
+        finally:
+            db.close()
 
     def test_conditions_are_scoped_to_one_task(self):
         snapshot = self.seed()

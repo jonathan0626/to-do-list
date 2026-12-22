@@ -31,6 +31,7 @@ Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty lis
 ## Working with tasks
 
 - **Plan** by typing a task, setting its date and choosing a priority. Dates follow your local calendar.
+- **Retry save** if the connection drops. The tab keeps one unconfirmed draft in session storage for up to 24 hours, even across a reload. If storage is blocked, retry before leaving the page. Dismiss the draft to start over, or change its details to add a separate task.
 - **Review** open or completed tasks. The progress bar always counts the full list.
 - **Edit** a task in place. If another tab changes the task, your draft stays open so you can copy it. Cancel or press **Esc** to see the latest version before trying again.
 
@@ -42,13 +43,17 @@ Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty lis
 | --- | --- |
 | `GET /tasks` | Full list in `tasks` |
 | `GET /tasks/<id>` | One record in `task` |
-| `POST /tasks` | Create a record and return the list with HTTP 201 |
+| `POST /tasks` | Return the current list with HTTP 201 for a new task or 200 for a confirmed retry |
 | `PUT /tasks/<id>` | Update the supplied fields and return the list |
 | `DELETE /tasks/<id>` | Remove the record and return the list |
 
 Send JSON with `text` (1–200 characters), `date` (`YYYY-MM-DD`) and `priority` (`low`, `medium` or `high`). The optional boolean `completed` defaults to `false`.
 
 Each task includes a read-only `etag`. The web app sends it in `If-Match` on updates and deletions. API clients can reuse the quoted `ETag` header from `GET /tasks/<id>` directly. A stale tag returns HTTP 412 without changing the task. Omitting the header keeps unconditional writes available.
+
+For safe retries, send a unique `Idempotency-Key` header with each new task and reuse it only when retrying that request. Keys accept 1–128 ASCII letters, digits or `._:-`. SQLite saves the key and a fingerprint of the validated fields in the same transaction as the task.
+
+Within 24 hours, a matching retry returns the latest list without undoing edits. Reusing the key for different fields returns HTTP 409. Retrying a deleted task returns HTTP 410. A request with an expired key or no key creates a new task.
 
 ## Tests
 

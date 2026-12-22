@@ -39,8 +39,12 @@
   </header>
   <form id="task-form" class="entry">
     {{ fields() }}
-    <button class="primary" type="submit"><span aria-hidden="true">+</span> Add task</button>
+    <button class="primary" type="submit"><span id="submit-icon" aria-hidden="true">+</span> <span id="submit-label">Add task</span></button>
   </form>
+  <div id="pending" hidden>
+    <p role="status"></p>
+    <button type="button" id="dismiss">Dismiss</button>
+  </div>
   <div class="toolbar">
     <div class="filters" role="group" aria-label="Show tasks">
       <button data-filter="all" aria-pressed="true">All <span></span></button>
