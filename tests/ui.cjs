@@ -67,12 +67,29 @@ async function exercise(page, origin) {
     await container.locator("select[name=priority]").selectOption(priority);
   }
 
+  // Midnight before the spring DST change in New York, then a 23-hour day.
+  await page.clock.install({ time: new Date("2024-03-10T04:59:00Z") });
   const initial = await request("GET", "/tasks", () => page.goto(origin));
   assert.deepEqual(initial.tasks, []);
-  assert.match(await form.locator("[name=date]").inputValue(), /^\d{4}-\d{2}-\d{2}$/);
-  await checkFit(page);
-  await fill(form, "Review schedule", "2028-03-01", "high");
+  const dueDate = form.locator("[name=date]");
+  assert.equal(await dueDate.inputValue(), "2024-03-09");
+  await page.clock.fastForward(90000);
+  assert.equal(await dueDate.inputValue(), "2024-03-10");
+  await form.locator("[name=text]").fill("Review schedule");
   await request("POST", "/tasks", () => submit(form).click(), 201);
+  await order(1);
+  assert.equal(await row(1).locator("time").textContent(), "Today");
+  await dueDate.fill("2024-03-12");
+  await action(1, "toggle").focus();
+  await page.clock.fastForward(23 * 60 * 60 * 1000);
+  assert.equal(await page.locator("#today").getAttribute("datetime"), "2024-03-11");
+  assert.equal(await dueDate.inputValue(), "2024-03-12");
+  assert.equal(await row(1).locator("time").getAttribute("aria-label"), "Overdue, 2024-03-10");
+  assert.ok(await action(1, "toggle").evaluate(node => document.activeElement === node));
+  await checkFit(page);
+  await action(1, "edit").click();
+  await fill(editor, "Review schedule", "2028-03-01", "high");
+  await request("PUT", "/tasks/1", () => submit(editor).click());
   await order(1);
   await fill(form, "買牛奶 " + "x".repeat(100), "2028-02-29", "low");
   await request("POST", "/tasks", () => submit(form).click(), 201);
@@ -254,6 +271,7 @@ async function scenario(browser, width, height) {
     assert.ok(port > 0 && port < 65536);
     const origin = "http://127.0.0.1:" + port;
     context = await browser.newContext({
+      timezoneId: "America/New_York",
       viewport: { width, height }, hasTouch: width < 768, isMobile: width < 768, serviceWorkers: "block",
     });
     const errors = [];
