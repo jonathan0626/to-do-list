@@ -17,6 +17,8 @@ let busy = false;
 const pendingKey = "tasks:unconfirmed:v1";
 const retryWindow = 24 * 60 * 60 * 1000;
 let pending = null;
+let useDefaultDate = true;
+let midnightTimer;
 
 function rememberCreation(value) {
   pending = value;
@@ -41,6 +43,7 @@ function restoreCreation() {
       addForm.elements[name].value = saved.fields[name];
     }
     pending = saved;
+    useDefaultDate = false;
     showRetry();
   } catch { rememberCreation(null); }
 }
@@ -76,10 +79,10 @@ function labelDate(node, task, today, tomorrow) {
   node.title = task.date;
   node.textContent = task.date === today ? "Today" :
     task.date === tomorrow ? "Tomorrow" : date.toLocaleDateString("en-US", options);
-  if (!task.completed && task.date < today) {
-    node.className = "overdue";
-    node.setAttribute("aria-label", "Overdue, " + task.date);
-  }
+  const overdue = !task.completed && task.date < today;
+  node.classList.toggle("overdue", overdue);
+  if (overdue) node.setAttribute("aria-label", "Overdue, " + task.date);
+  else node.removeAttribute("aria-label");
 }
 
 function taskRow(task, today, tomorrow) {
@@ -101,13 +104,32 @@ function taskRow(task, today, tomorrow) {
   return row;
 }
 
-function render() {
+function updateCalendar() {
   const now = new Date();
   const today = dayKey(now);
   byId("today").dateTime = today;
   byId("today").textContent = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-  now.setDate(now.getDate() + 1);
-  const tomorrow = dayKey(now);
+  if (useDefaultDate && !pending && !addForm.elements.text.value) {
+    addForm.elements.date.value = today;
+  }
+  // Local days can be 23 or 25 hours. Reschedule after sleep and timezone changes.
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 0);
+  clearTimeout(midnightTimer);
+  midnightTimer = setTimeout(refreshDates, next - now);
+  return { today, tomorrow: dayKey(next) };
+}
+
+function refreshDates() {
+  const { today, tomorrow } = updateCalendar();
+  // Keep the existing controls and keyboard focus in place.
+  for (const time of list.querySelectorAll("time")) {
+    labelDate(time, { date: time.dateTime, completed: time.closest("li").classList.contains("done") }, today, tomorrow);
+  }
+}
+
+function render() {
+  const { today, tomorrow } = updateCalendar();
   const completed = tasks.filter(task => task.completed).length;
   const counts = { open: tasks.length - completed, completed, all: tasks.length };
   for (const button of filters) {
@@ -189,9 +211,10 @@ for (const button of filters) {
 }
 sort.onchange = render;
 byId("refresh").onclick = load;
-addForm.elements.date.value = dayKey(new Date());
 restoreCreation();
-addForm.addEventListener("input", () => {
+addForm.addEventListener("input", event => {
+  if (event.target === addForm.elements.date) useDefaultDate = false;
+  if (event.target === addForm.elements.text && !event.target.value) updateCalendar();
   if (!byId("pending").hidden) showRetry();
 });
 byId("dismiss").onclick = () => {
@@ -276,7 +299,9 @@ for (const dialog of [editor, deletion]) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && !busy && !document.querySelector("dialog[open]")) load();
+  if (document.hidden) return;
+  refreshDates();
+  if (!busy && !document.querySelector("dialog[open]")) load();
 });
 render();
 load();

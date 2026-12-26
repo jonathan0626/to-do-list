@@ -30,7 +30,7 @@ Open [127.0.0.1:5000](http://127.0.0.1:5000). The first run creates an empty lis
 
 ## Working with tasks
 
-- **Plan** by typing a task, setting its date and choosing a priority. Dates follow your local calendar.
+- **Plan** by typing a task, setting its date and choosing a priority. At local midnight the list refreshes due dates and overdue markers. The empty form follows today unless you’ve already picked a date or started a draft.
 - **Retry save** if the connection drops. The tab keeps one unconfirmed draft in session storage for up to 24 hours, even across a reload. If storage is blocked, retry before leaving the page. Dismiss the draft to start over, or change its details to add a separate task.
 - **Review** open or completed tasks. The progress bar always counts the full list.
 - **Edit** a task in place. If another tab changes the task, your draft stays open so you can copy it. Cancel or press **Esc** to see the latest version before trying again.
